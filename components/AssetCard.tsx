@@ -34,6 +34,7 @@ export default function AssetCard({ asset, onRefresh, lineUserId, showAll }: Pro
   const [editing, setEditing] = useState(false);
   const [editDueDate, setEditDueDate] = useState("");
   const [editNotes, setEditNotes] = useState("");
+  const [editItemName, setEditItemName] = useState("");
   const [saving, setSaving] = useState(false);
   const lang = useLang();
   const tc = translations[lang].card;
@@ -85,6 +86,7 @@ export default function AssetCard({ asset, onRefresh, lineUserId, showAll }: Pro
   function startEdit() {
     setEditDueDate(nextReminder?.due_date ?? "");
     setEditNotes(asset.notes ?? "");
+    setEditItemName(asset.item_name ?? "");
     setEditing(true);
     setConfirmDelete(false);
   }
@@ -97,6 +99,7 @@ export default function AssetCard({ asset, onRefresh, lineUserId, showAll }: Pro
       body: JSON.stringify({
         action: "update",
         notes: editNotes,
+        itemName: editItemName,
         reminderId: nextReminder?.id,
         dueDate: editDueDate,
       }),
@@ -180,6 +183,16 @@ export default function AssetCard({ asset, onRefresh, lineUserId, showAll }: Pro
                 />
               </div>
             )}
+            <div>
+              <label className="text-xs text-gray-500 font-medium block mb-1">Which one? (e.g. SCB, KBank)</label>
+              <input
+                type="text"
+                value={editItemName}
+                onChange={(e) => setEditItemName(e.target.value)}
+                placeholder="e.g. SCB card, KBank card"
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#06C755]"
+              />
+            </div>
             <div>
               <label className="text-xs text-gray-500 font-medium block mb-1">Notes</label>
               <textarea
