@@ -13,10 +13,14 @@ export async function PATCH(
   const body = await req.json();
 
   if (body.action === "update") {
-    if (body.notes !== undefined) {
+    if (body.notes !== undefined || body.itemName !== undefined) {
       await supabaseAdmin
         .from("assets")
-        .update({ notes: body.notes ?? null, updated_at: new Date().toISOString() })
+        .update({
+          ...(body.notes !== undefined ? { notes: body.notes || null } : {}),
+          ...(body.itemName !== undefined ? { item_name: body.itemName || null } : {}),
+          updated_at: new Date().toISOString(),
+        })
         .eq("id", id);
     }
     if (body.reminderId && body.dueDate) {
