@@ -103,6 +103,19 @@ function buildAssetBubble(
           size: "md",
           wrap: true,
         },
+        ...(asset.item_name
+          ? [
+              {
+                type: "text" as const,
+                text: `🔖 ${asset.item_name}`,
+                size: "sm" as const,
+                color: "#06C755" as const,
+                weight: "bold" as const,
+                wrap: true,
+                margin: "xs" as const,
+              } as FlexComponent,
+            ]
+          : []),
         {
           type: "text",
           text: `📅 ${formatDueDate(reminder.due_date)}`,
