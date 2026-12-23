@@ -22,6 +22,7 @@ export interface Asset {
   item_name: string | null;
   subcategory: string | null;
   notes: string | null;
+  purchase_price: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -44,6 +45,14 @@ export interface AssetWithReminder extends Asset {
   reminders: Reminder[];
 }
 
+export interface LoginToken {
+  token_hash: string;
+  user_id: string;
+  expires_at: string;
+  used_at: string | null;
+  created_at: string;
+}
+
 export interface Database {
   public: {
     Tables: {
@@ -51,17 +60,31 @@ export interface Database {
         Row: User;
         Insert: Omit<User, "id" | "created_at">;
         Update: Partial<Omit<User, "id" | "created_at">>;
+        Relationships: [];
       };
       assets: {
         Row: Asset;
         Insert: Omit<Asset, "id" | "created_at" | "updated_at">;
         Update: Partial<Omit<Asset, "id" | "created_at" | "updated_at">>;
+        Relationships: [];
       };
       reminders: {
         Row: Reminder;
-        Insert: Omit<Reminder, "id" | "created_at">;
+        Insert: Omit<Reminder, "id" | "created_at" | "last_sent_at" | "completed_at"> &
+          Partial<Pick<Reminder, "last_sent_at" | "completed_at">>;
         Update: Partial<Omit<Reminder, "id" | "created_at">>;
+        Relationships: [];
+      };
+      login_tokens: {
+        Row: LoginToken;
+        Insert: Omit<LoginToken, "created_at" | "used_at"> & Partial<Pick<LoginToken, "used_at">>;
+        Update: Partial<LoginToken>;
+        Relationships: [];
       };
     };
+    Views: Record<string, never>;
+    Functions: Record<string, never>;
+    Enums: Record<string, never>;
+    CompositeTypes: Record<string, never>;
   };
 }

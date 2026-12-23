@@ -1,11 +1,12 @@
 import { messagingApi } from "@line/bot-sdk";
 import { supabaseAdmin } from "./supabase";
-import { lineClient, pushText, buildWelcomeMessage, pushReminders } from "./line";
-import { calcNextDueDate, getDaysUntilDue, formatDueDate } from "./reminder-scheduler";
+import { lineClient, buildWelcomeMessage } from "./line";
+import { getDaysUntilDue, formatDueDate } from "./reminder-scheduler";
+import { createLoginLink, LOGIN_LINK_LIFETIME_MINUTES } from "./auth";
+import { completeReminder } from "./complete-reminder";
+import { isUuid } from "./security";
 import { format, addDays } from "date-fns";
 import type { AssetWithReminder } from "./database.types";
-
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL!;
 
 // Commands accepted in both Thai and English
 const COMMANDS: Record<string, string> = {
@@ -25,40 +26,51 @@ const COMMANDS: Record<string, string> = {
   "/ช่วยเหลือ": "help",
 };
 
-// Ensure a user exists in the DB; return their UUID
+// Create the user on first contact (or refresh their name and picture); return users.id
 async function ensureUser(
   lineUserId: string,
   displayName: string,
   pictureUrl?: string
 ): Promise<string> {
-  const { data: existing } = await supabaseAdmin
+  const { data, error } = await supabaseAdmin
     .from("users")
-    .select("id")
-    .eq("line_user_id", lineUserId)
-    .single();
-
-  if (existing) return existing.id;
-
-  const { data: created, error } = await supabaseAdmin
-    .from("users")
-    .insert({ line_user_id: lineUserId, display_name: displayName, picture_url: pictureUrl ?? null })
+    .upsert(
+      { line_user_id: lineUserId, display_name: displayName, picture_url: pictureUrl ?? null },
+      { onConflict: "line_user_id" }
+    )
     .select("id")
     .single();
 
-  if (error || !created) throw new Error("Failed to create user: " + error?.message);
-  return created.id;
+  if (error || !data) throw new Error("Failed to save user: " + error?.message);
+  return data.id;
 }
+
+// LINE profile lookups can fail (e.g. privacy settings, LINE API hiccup).
+// Never let that stop a family member from being registered.
+async function getProfileSafe(lineUserId: string) {
+  try {
+    return await lineClient.getProfile(lineUserId);
+  } catch (err) {
+    console.error("getProfile failed, using fallback name:", err);
+    return { displayName: "LINE user", pictureUrl: undefined as string | undefined };
+  }
+}
+
+const LINK_NOTE =
+  `🔒 This link signs you in on this phone. It works once, for ${LOGIN_LINK_LIFETIME_MINUTES} minutes — don't forward it.\n` +
+  `ลิงก์นี้ใช้เข้าสู่ระบบบนโทรศัพท์เครื่องนี้ ใช้ได้ครั้งเดียวภายใน ${LOGIN_LINK_LIFETIME_MINUTES} นาที — อย่าส่งต่อให้ผู้อื่น`;
 
 // Handle a LINE Follow event (user adds the OA)
 export async function handleFollow(event: messagingApi.FollowEvent) {
   const lineUserId = event.source.userId!;
-  const profile = await lineClient.getProfile(lineUserId);
+  const profile = await getProfileSafe(lineUserId);
 
-  await ensureUser(lineUserId, profile.displayName, profile.pictureUrl);
+  const userId = await ensureUser(lineUserId, profile.displayName, profile.pictureUrl);
+  const link = await createLoginLink(userId);
 
   await lineClient.replyMessage({
     replyToken: event.replyToken,
-    messages: [buildWelcomeMessage(profile.displayName)],
+    messages: [buildWelcomeMessage(profile.displayName, link)],
   });
 }
 
@@ -75,12 +87,12 @@ export async function handleMessage(event: messagingApi.MessageEvent) {
   const command = COMMANDS[firstWord];
 
   // Ensure user exists
-  const profile = await lineClient.getProfile(lineUserId);
-  await ensureUser(lineUserId, profile.displayName, profile.pictureUrl);
+  const profile = await getProfileSafe(lineUserId);
+  const userId = await ensureUser(lineUserId, profile.displayName, profile.pictureUrl);
 
   switch (command) {
     case "add":
-      await handleAdd(event);
+      await handleAdd(event, userId);
       break;
     case "list":
       await handleList(event, lineUserId);
@@ -89,7 +101,7 @@ export async function handleMessage(event: messagingApi.MessageEvent) {
       await handleToday(event, lineUserId);
       break;
     case "dashboard":
-      await handleDashboard(event);
+      await handleDashboard(event, userId);
       break;
     case "help":
       await handleHelp(event);
@@ -109,10 +121,8 @@ export async function handleMessage(event: messagingApi.MessageEvent) {
               items: [
                 { type: "action", action: { type: "message", label: "➕ Add", text: "/add" } },
                 { type: "action", action: { type: "message", label: "📋 List", text: "/list" } },
-                {
-                  type: "action",
-                  action: { type: "uri", label: "📊 Dashboard", uri: `${APP_URL}/dashboard?uid=${lineUserId}` },
-                },
+                // Asks the bot for a fresh sign-in link rather than putting an ID in a URL
+                { type: "action", action: { type: "message", label: "📊 Dashboard", text: "/dashboard" } },
               ],
             },
           },
@@ -121,28 +131,22 @@ export async function handleMessage(event: messagingApi.MessageEvent) {
   }
 }
 
-// /add command — send the LIFF add form link
-async function handleAdd(event: messagingApi.MessageEvent) {
-  const lineUserId = event.source.userId!;
+// /add command — one-time sign-in link that opens the Add form
+async function handleAdd(event: messagingApi.MessageEvent, userId: string) {
+  const link = await createLoginLink(userId, "add");
   await lineClient.replyMessage({
     replyToken: event.replyToken,
     messages: [
       {
         type: "text",
         text:
-          "➕ Add a new asset maintenance reminder:\n\n" +
+          "➕ Add a new asset maintenance reminder:\n" +
           "เพิ่มรายการบำรุงรักษาใหม่:\n\n" +
-          "Tap the button below to open the form 👇",
+          "Tap the button below to open the form 👇\n\n" +
+          LINK_NOTE,
         quickReply: {
           items: [
-            {
-              type: "action",
-              action: {
-                type: "uri",
-                label: "📋 Open Add Form",
-                uri: `${APP_URL}/dashboard?uid=${lineUserId}&action=add`,
-              },
-            },
+            { type: "action", action: { type: "uri", label: "📋 Open Add Form", uri: link } },
           ],
         },
       },
@@ -186,7 +190,7 @@ async function handleList(event: messagingApi.MessageEvent, lineUserId: string) 
             items: [
               {
                 type: "action",
-                action: { type: "uri", label: "➕ Add Asset", uri: `${APP_URL}/dashboard?action=add` },
+                action: { type: "message", label: "➕ Add Asset", text: "/add" },
               },
             ],
           },
@@ -269,25 +273,18 @@ async function handleToday(event: messagingApi.MessageEvent, lineUserId: string)
   });
 }
 
-// /dashboard command — send LIFF link
-async function handleDashboard(event: messagingApi.MessageEvent) {
-  const lineUserId = event.source.userId!;
+// /dashboard command — one-time sign-in link
+async function handleDashboard(event: messagingApi.MessageEvent, userId: string) {
+  const link = await createLoginLink(userId);
   await lineClient.replyMessage({
     replyToken: event.replyToken,
     messages: [
       {
         type: "text",
-        text: "📊 Open your dashboard: / เปิดแดชบอร์ด:",
+        text: "📊 Open your dashboard: / เปิดแดชบอร์ด:\n\n" + LINK_NOTE,
         quickReply: {
           items: [
-            {
-              type: "action",
-              action: {
-                type: "uri",
-                label: "Open Dashboard",
-                uri: `${APP_URL}/dashboard?uid=${lineUserId}`,
-              },
-            },
+            { type: "action", action: { type: "uri", label: "Open Dashboard", uri: link } },
           ],
         },
       },
@@ -325,68 +322,48 @@ export async function handlePostback(event: messagingApi.PostbackEvent) {
   const reminderId = params.get("reminderId");
   const assetId = params.get("assetId");
 
-  if (action === "done" && reminderId && assetId) {
-    // Get the reminder
-    const { data: reminder } = await supabaseAdmin
-      .from("reminders")
-      .select("*")
-      .eq("id", reminderId)
-      .single();
+  if (action !== "done") return;
 
-    if (!reminder) {
-      await lineClient.replyMessage({
-        replyToken: event.replyToken,
-        messages: [{ type: "text", text: "Reminder not found." }],
-      });
-      return;
-    }
+  const reply = (text: string) =>
+    lineClient.replyMessage({ replyToken: event.replyToken, messages: [{ type: "text", text }] });
 
-    // Mark as completed
-    await supabaseAdmin
-      .from("reminders")
-      .update({ is_completed: true, completed_at: new Date().toISOString() })
-      .eq("id", reminderId);
+  if (!isUuid(reminderId) || !isUuid(assetId)) {
+    await reply("Reminder not found. / ไม่พบรายการนี้");
+    return;
+  }
 
-    // Schedule next occurrence if recurrence is set
-    if (reminder.recurrence !== "none") {
-      const nextDue = calcNextDueDate(
-        reminder.due_date,
-        reminder.recurrence,
-        reminder.recurrence_value,
-        reminder.recurrence_unit
-      );
-
-      if (nextDue) {
-        await supabaseAdmin.from("reminders").insert({
-          asset_id: assetId,
-          due_date: nextDue,
-          recurrence: reminder.recurrence,
-          recurrence_value: reminder.recurrence_value,
-          recurrence_unit: reminder.recurrence_unit,
-          advance_notice_days: reminder.advance_notice_days,
-          is_completed: false,
-        });
-      }
-
-      const { data: asset } = await supabaseAdmin
+  // Only the asset's owner can mark it done, even from a forwarded card.
+  const { data: owner } = await supabaseAdmin
+    .from("users")
+    .select("id")
+    .eq("line_user_id", event.source.userId!)
+    .maybeSingle();
+  const { data: asset } = owner
+    ? await supabaseAdmin
         .from("assets")
         .select("name")
         .eq("id", assetId)
-        .single();
+        .eq("user_id", owner.id)
+        .maybeSingle()
+    : { data: null };
 
-      await lineClient.replyMessage({
-        replyToken: event.replyToken,
-        messages: [
-          {
-            type: "text",
-            text:
-              `✅ "${asset?.name}" marked as done!\n\n` +
-              (nextDue
-                ? `Next reminder scheduled for ${formatDueDate(nextDue)}.`
-                : "No recurring schedule — task removed."),
-          },
-        ],
-      });
-    }
+  if (!asset) {
+    await reply("Reminder not found. / ไม่พบรายการนี้");
+    return;
+  }
+
+  const result = await completeReminder(reminderId, assetId);
+
+  if (result.status === "missing") {
+    await reply("Reminder not found. / ไม่พบรายการนี้");
+  } else if (result.status === "already") {
+    await reply(`"${asset.name}" is already marked as done. / รายการนี้ทำเสร็จแล้ว`);
+  } else {
+    await reply(
+      `✅ "${asset.name}" marked as done!\n\n` +
+        (result.nextDue
+          ? `Next reminder: ${formatDueDate(result.nextDue)}.`
+          : "It was a one-time task, so there's no next reminder.")
+    );
   }
 }

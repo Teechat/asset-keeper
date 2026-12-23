@@ -9,7 +9,6 @@ import { translations, CATEGORY_NAMES } from "@/lib/i18n";
 interface Props {
   asset: AssetWithReminder;
   onRefresh: () => void;
-  lineUserId: string;
   showAll?: boolean;
 }
 
@@ -20,6 +19,8 @@ function getDaysUntil(dueDateStr: string): number {
   return Math.round((due.getTime() - today.getTime()) / 86400000);
 }
 
+const NOTICE_PRESETS = [1, 3, 7, 14, 30];
+
 function formatDate(str: string): string {
   return new Date(str).toLocaleDateString("en-GB", {
     day: "numeric",
@@ -28,19 +29,36 @@ function formatDate(str: string): string {
   });
 }
 
-export default function AssetCard({ asset, onRefresh, lineUserId, showAll }: Props) {
+function formatMoney(n: number): string {
+  return n.toLocaleString("en-US", { maximumFractionDigits: 0 });
+}
+
+async function errorMessage(res: Response | null): Promise<string> {
+  if (!res) return "Network error. Please check your connection and try again.";
+  if (res.status === 401) return "You've been signed out. Type /dashboard in LINE to sign in again.";
+  const data = await res.json().catch(() => ({}));
+  return data.error ?? "Something went wrong. Please try again.";
+}
+
+export default function AssetCard({ asset, onRefresh, showAll }: Props) {
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editDueDate, setEditDueDate] = useState("");
   const [editNotes, setEditNotes] = useState("");
   const [editItemName, setEditItemName] = useState("");
+  const [editNoticeDays, setEditNoticeDays] = useState<number[]>([]);
+  const [editPurchasePrice, setEditPurchasePrice] = useState("");
   const [saving, setSaving] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const lang = useLang();
   const tc = translations[lang].card;
 
   const activeReminders = asset.reminders?.filter((r) => !r.is_completed) ?? [];
   const nextReminder = activeReminders[0];
+  const history = (asset.reminders ?? [])
+    .filter((r) => r.is_completed && r.completed_at)
+    .sort((a, b) => (b.completed_at! > a.completed_at! ? 1 : -1));
   const daysUntil = nextReminder ? getDaysUntil(nextReminder.due_date) : null;
 
   const urgency =
@@ -79,7 +97,11 @@ export default function AssetCard({ asset, onRefresh, lineUserId, showAll }: Pro
       return;
     }
     setDeleting(true);
-    await fetch(`/api/assets/${asset.id}`, { method: "DELETE" });
+    const res = await fetch(`/api/assets/${asset.id}`, { method: "DELETE" }).catch(() => null);
+    if (!res?.ok) {
+      setDeleting(false);
+      alert(await errorMessage(res));
+    }
     onRefresh();
   }
 
@@ -87,34 +109,49 @@ export default function AssetCard({ asset, onRefresh, lineUserId, showAll }: Pro
     setEditDueDate(nextReminder?.due_date ?? "");
     setEditNotes(asset.notes ?? "");
     setEditItemName(asset.item_name ?? "");
+    setEditPurchasePrice(asset.purchase_price != null ? String(asset.purchase_price) : "");
+    setEditNoticeDays(nextReminder?.advance_notice_days ?? [7, 1]);
     setEditing(true);
     setConfirmDelete(false);
   }
 
+  function toggleNoticeDay(day: number) {
+    setEditNoticeDays((prev) =>
+      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day].sort((a, b) => a - b)
+    );
+  }
+
   async function handleSave() {
     setSaving(true);
-    await fetch(`/api/assets/${asset.id}`, {
+    const res = await fetch(`/api/assets/${asset.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         action: "update",
         notes: editNotes,
         itemName: editItemName,
+        purchasePrice: editPurchasePrice.trim() ? Number(editPurchasePrice) : null,
         reminderId: nextReminder?.id,
         dueDate: editDueDate,
+        advanceNoticeDays: editNoticeDays,
       }),
-    });
+    }).catch(() => null);
     setSaving(false);
+    if (!res?.ok) {
+      alert(await errorMessage(res));
+      return;
+    }
     setEditing(false);
     onRefresh();
   }
 
   async function handleMarkDone(reminderId: string) {
-    await fetch(`/api/assets/${asset.id}`, {
+    const res = await fetch(`/api/assets/${asset.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ reminderId, action: "done" }),
-    });
+    }).catch(() => null);
+    if (!res?.ok) alert(await errorMessage(res));
     onRefresh();
   }
 
@@ -162,11 +199,38 @@ export default function AssetCard({ asset, onRefresh, lineUserId, showAll }: Pro
           </div>
         )}
 
+        {/* Purchase price */}
+        {asset.purchase_price != null && (
+          <div className="mt-2 text-sm text-gray-600">
+            💵 ฿{formatMoney(asset.purchase_price)}
+          </div>
+        )}
+
         {/* Notes */}
         {asset.notes && (
           <p className="mt-2 text-xs text-gray-500 bg-gray-50 rounded px-2 py-1">
             {asset.notes}
           </p>
+        )}
+
+        {/* History toggle */}
+        {history.length > 0 && !editing && (
+          <button
+            onClick={() => setShowHistory((v) => !v)}
+            className="mt-2 text-xs text-gray-400 font-medium underline"
+          >
+            {showHistory ? "Hide history" : `History (${history.length})`}
+          </button>
+        )}
+        {showHistory && !editing && (
+          <div className="mt-2 space-y-1.5 border-t pt-2">
+            {history.map((r) => (
+              <div key={r.id} className="flex items-center justify-between text-xs text-gray-500">
+                <span>✅ Done {formatDate(r.completed_at!)}</span>
+                <span className="text-gray-400">was due {formatDate(r.due_date)}</span>
+              </div>
+            ))}
+          </div>
         )}
 
         {/* Inline edit form */}
@@ -183,6 +247,21 @@ export default function AssetCard({ asset, onRefresh, lineUserId, showAll }: Pro
                 />
               </div>
             )}
+            {nextReminder && (
+              <div>
+                <label className="text-xs text-gray-500 font-medium block mb-1">Remind me before</label>
+                <div className="flex flex-wrap gap-2">
+                  {NOTICE_PRESETS.map((day) => (
+                    <button key={day} type="button" onClick={() => toggleNoticeDay(day)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
+                        editNoticeDays.includes(day) ? "bg-[#06C755] text-white border-[#06C755]" : "bg-white text-gray-600 border-gray-200"
+                      }`}>
+                      {day}d
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <div>
               <label className="text-xs text-gray-500 font-medium block mb-1">Which one? (e.g. SCB, KBank)</label>
               <input
@@ -190,6 +269,17 @@ export default function AssetCard({ asset, onRefresh, lineUserId, showAll }: Pro
                 value={editItemName}
                 onChange={(e) => setEditItemName(e.target.value)}
                 placeholder="e.g. SCB card, KBank card"
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#06C755]"
+              />
+            </div>
+            <div>
+              <label className="text-xs text-gray-500 font-medium block mb-1">Purchase price</label>
+              <input
+                type="number"
+                inputMode="decimal"
+                value={editPurchasePrice}
+                onChange={(e) => setEditPurchasePrice(e.target.value)}
+                placeholder="e.g. 850000"
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#06C755]"
               />
             </div>

@@ -5,26 +5,27 @@ import {
   FlexBubble,
   FlexComponent,
 } from "@line/bot-sdk";
+import { createHmac } from "crypto";
 import type { AssetWithReminder } from "./database.types";
 import { formatDueDate, getDaysUntilDue } from "./reminder-scheduler";
+import { safeEqual } from "./security";
 
 const channelAccessToken = process.env.LINE_CHANNEL_ACCESS_TOKEN!;
 const channelSecret = process.env.LINE_CHANNEL_SECRET!;
+const APP_URL = process.env.NEXT_PUBLIC_APP_URL!;
 
 export const lineClient = new messagingApi.MessagingApiClient({
   channelAccessToken,
 });
 
-// Verify webhook signature
+// Verify that a webhook call really came from LINE (constant-time compare)
 export async function verifySignature(
   body: string,
   signature: string
 ): Promise<boolean> {
-  const crypto = await import("crypto");
-  const hmac = crypto.createHmac("SHA256", channelSecret);
-  hmac.update(body);
-  const digest = hmac.digest("base64");
-  return digest === signature;
+  if (!channelSecret || !signature) return false;
+  const digest = createHmac("SHA256", channelSecret).update(body).digest("base64");
+  return safeEqual(digest, signature);
 }
 
 // Send a text message to a user
@@ -52,8 +53,7 @@ function getCategoryEmoji(category: string): string {
 // Build a Flex Message card for a single asset reminder
 function buildAssetBubble(
   asset: AssetWithReminder,
-  reminder: AssetWithReminder["reminders"][0],
-  lineUserId: string
+  reminder: AssetWithReminder["reminders"][0]
 ): FlexBubble {
   const daysUntil = getDaysUntilDue(reminder.due_date);
   const urgencyColor =
@@ -160,7 +160,8 @@ function buildAssetBubble(
           action: {
             type: "uri",
             label: "✏️ Edit",
-            uri: `${process.env.NEXT_PUBLIC_APP_URL}/dashboard?uid=${lineUserId}&edit=${asset.id}`,
+            // No user ID in the link: the dashboard uses the phone's sign-in session.
+            uri: `${APP_URL}/dashboard?edit=${asset.id}`,
           },
           style: "secondary",
           height: "sm",
@@ -183,7 +184,7 @@ export async function pushReminders(
   for (const asset of assets) {
     for (const reminder of asset.reminders) {
       if (!reminder.is_completed) {
-        bubbles.push(buildAssetBubble(asset, reminder, lineUserId));
+        bubbles.push(buildAssetBubble(asset, reminder));
       }
     }
   }
@@ -207,8 +208,9 @@ export async function pushReminders(
   }
 }
 
-// Build the welcome message for new followers
-export function buildWelcomeMessage(displayName: string): FlexMessage {
+// Build the welcome message for new followers.
+// dashboardUrl is a one-time sign-in link, so the first tap signs them in.
+export function buildWelcomeMessage(displayName: string, dashboardUrl: string): FlexMessage {
   return {
     type: "flex",
     altText: `Welcome to AssetKeeper, ${displayName}!`,
@@ -277,7 +279,7 @@ export function buildWelcomeMessage(displayName: string): FlexMessage {
             action: {
               type: "uri",
               label: "📋 Open Dashboard",
-              uri: `${process.env.NEXT_PUBLIC_APP_URL}/dashboard`,
+              uri: dashboardUrl,
             },
             style: "primary",
             color: "#06C755",

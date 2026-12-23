@@ -61,14 +61,12 @@ CREATE TRIGGER assets_updated_at
   FOR EACH ROW EXECUTE FUNCTION update_updated_at();
 
 -- =====================================================
--- Row Level Security (RLS)
--- These are disabled for server-side use (admin client)
--- Enable only if you add user auth later
+-- Row Level Security (RLS) — enabled in 003_security.sql
 -- =====================================================
 
--- ALTER TABLE users ENABLE ROW LEVEL SECURITY;
--- ALTER TABLE assets ENABLE ROW LEVEL SECURITY;
--- ALTER TABLE reminders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE assets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE reminders ENABLE ROW LEVEL SECURITY;
 
 -- =====================================================
 -- Sample data (remove in production)

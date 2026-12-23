@@ -134,16 +134,27 @@ Use the [LINE Official Account Manager](https://manager.line.biz/):
    - **Add New** → Action: `URI` → URL: `https://YOUR-APP.vercel.app/dashboard?action=add`
    - **Dashboard** → Action: `URI` → URL: `https://YOUR-APP.vercel.app/dashboard`
 
+   These open straight away on a phone that has signed in once via `/dashboard`.
+
 ---
 
-## Step 9: Set Up External Cron (Alternative to Supabase cron)
+## Step 9: Scheduled reminders
 
-If pg_cron doesn't work, use [cron-job.org](https://cron-job.org/) (free):
+`vercel.json` already schedules the daily check and the monthly summary with
+Vercel Cron, which sends `Authorization: Bearer <CRON_SECRET>` for you.
 
-1. Create account at https://cron-job.org/
-2. Add two jobs:
-   - **Daily 8AM reminder**: `https://your-app.vercel.app/api/reminders?mode=daily&secret=YOUR_CRON_SECRET` → every day at 01:00 UTC
-   - **Advance check**: Same URL with `mode=check` → every day at 09:00 UTC
+If you use another scheduler (e.g. cron-job.org), send the secret as that
+same `Authorization` header. The secret is no longer accepted in the URL.
+
+## Sign-in and security
+
+- The dashboard never trusts an ID in the web address. Typing `/dashboard`
+  or `/add` in LINE gets you a one-time link (15 minutes) that signs that
+  phone in for 90 days with a secure cookie.
+- Required environment variable: `SESSION_SECRET` — a random string of at
+  least 32 characters. Generate one in PowerShell:
+  `$b = New-Object byte[] 48; [System.Security.Cryptography.RNGCryptoServiceProvider]::Create().GetBytes($b); [Convert]::ToBase64String($b)`
+- Run `supabase/migrations/003_security.sql` once in the Supabase SQL Editor.
 
 ---
 
@@ -158,9 +169,9 @@ npx ngrok http 3000
 ```
 
 ### Test reminder sending
-Visit in browser (while dev server is running):
+In Vercel → Settings → Cron Jobs, click **Run** on the daily job. Or locally:
 ```
-http://localhost:3000/api/reminders?mode=check&secret=YOUR_CRON_SECRET
+curl -H "Authorization: Bearer YOUR_CRON_SECRET" "http://localhost:3000/api/reminders?mode=check"
 ```
 
 ---

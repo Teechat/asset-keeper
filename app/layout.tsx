@@ -13,13 +13,6 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <head>
-        {/* LIFF SDK */}
-        <script
-          src="https://static.line-scdn.net/liff/edge/versions/2.22.3/sdk.js"
-          async
-        />
-      </head>
       <body className="bg-gray-50 text-gray-900 min-h-screen">{children}</body>
     </html>
   );

@@ -6,7 +6,6 @@ import { useLang } from "@/lib/lang-context";
 import { translations, CATEGORY_LABELS, SUBCATEGORIES } from "@/lib/i18n";
 
 interface Props {
-  lineUserId: string;
   existingAssets?: Asset[];
   onSuccess: () => void;
 }
@@ -21,6 +20,16 @@ const ITEM_PLACEHOLDERS: Record<string, string> = {
 
 const CATEGORY_KEYS = ["Car", "Home", "Health", "Finance", "Insurance", ""];
 
+const NOTICE_PRESETS = [1, 3, 7, 14, 30];
+
+const CATEGORY_DEFAULT_NOTICE: Record<string, number[]> = {
+  Car: [7, 1],
+  Home: [7, 1],
+  Health: [7, 1],
+  Finance: [3],
+  Insurance: [30, 7],
+};
+
 const RECURRENCE_VALUES = ["none", "monthly", "custom-3-months", "custom-6-months", "yearly", "custom-2-years"];
 
 function parseRecurrence(val: string) {
@@ -33,7 +42,7 @@ function parseRecurrence(val: string) {
   return { recurrence: "none", recurrenceValue: 1, recurrenceUnit: "years" };
 }
 
-export default function AddAssetForm({ lineUserId, existingAssets = [], onSuccess }: Props) {
+export default function AddAssetForm({ existingAssets = [], onSuccess }: Props) {
   const [category, setCategory] = useState("Car");
   const [customCategory, setCustomCategory] = useState("");
   const [itemName, setItemName] = useState("");
@@ -43,6 +52,8 @@ export default function AddAssetForm({ lineUserId, existingAssets = [], onSucces
   const [dueDate, setDueDate] = useState("");
   const [recurrence, setRecurrence] = useState("yearly");
   const [notes, setNotes] = useState("");
+  const [purchasePrice, setPurchasePrice] = useState("");
+  const [advanceNoticeDays, setAdvanceNoticeDays] = useState<number[]>(CATEGORY_DEFAULT_NOTICE.Car);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -67,6 +78,13 @@ export default function AddAssetForm({ lineUserId, existingAssets = [], onSucces
     setSubcategory("");
     setCustomSubcategory("");
     setName("");
+    setAdvanceNoticeDays(CATEGORY_DEFAULT_NOTICE[val] ?? [7, 1]);
+  }
+
+  function toggleNoticeDay(day: number) {
+    setAdvanceNoticeDays((prev) =>
+      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day].sort((a, b) => a - b)
+    );
   }
 
   function handleSubcatChange(val: string) {
@@ -97,23 +115,23 @@ export default function AddAssetForm({ lineUserId, existingAssets = [], onSucces
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          lineUserId,
           name: finalName,
           category: finalCategory,
           item_name: finalItem,
           subcategory: finalSubcategory,
           notes: notes.trim() || null,
+          purchasePrice: purchasePrice.trim() ? Number(purchasePrice) : null,
           dueDate,
           recurrence: rec,
           recurrenceValue,
           recurrenceUnit,
-          advanceNoticeDays: [7, 1],
+          advanceNoticeDays: advanceNoticeDays.length > 0 ? advanceNoticeDays : [7, 1],
         }),
       });
 
       if (!res.ok) {
-        const data = await res.json();
-        setError(data.error ?? tf.errName);
+        const data = await res.json().catch(() => ({}));
+        setError(data.error ?? tf.errNetwork);
         return;
       }
       onSuccess();
@@ -242,6 +260,39 @@ export default function AddAssetForm({ lineUserId, existingAssets = [], onSucces
             </button>
           ))}
         </div>
+      </div>
+
+      {/* Advance notice */}
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-2">
+          {lang === "th" ? "แจ้งเตือนล่วงหน้า" : "Remind me before"}
+        </label>
+        <div className="flex flex-wrap gap-2">
+          {NOTICE_PRESETS.map((day) => (
+            <button key={day} type="button" onClick={() => toggleNoticeDay(day)}
+              className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
+                advanceNoticeDays.includes(day) ? "bg-[#06C755] text-white border-[#06C755]" : "bg-white text-gray-600 border-gray-200"
+              }`}>
+              {lang === "th" ? `${day} วัน` : `${day}d`}
+            </button>
+          ))}
+        </div>
+        <p className="text-xs text-gray-400 mt-1">
+          {lang === "th" ? "เลือกได้หลายรายการ — จะแจ้งเตือนในวันครบกำหนดเสมอ" : "Pick any — you'll always get a due-today alert too"}
+        </p>
+      </div>
+
+      {/* Purchase price */}
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          {lang === "th" ? "ราคาซื้อ (ไม่บังคับ)" : "Purchase price (optional)"}
+        </label>
+        <input type="number" inputMode="decimal" value={purchasePrice} onChange={(e) => setPurchasePrice(e.target.value)}
+          placeholder="e.g. 850000"
+          className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#06C755]" />
+        <p className="text-xs text-gray-400 mt-1">
+          {lang === "th" ? "ใช้สำหรับสรุปมูลค่าทรัพย์สินทั้งหมด" : "Used to show your total asset value overview"}
+        </p>
       </div>
 
       {/* Notes */}

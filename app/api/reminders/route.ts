@@ -1,16 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
 import { runReminderCheck, runMonthlySummary } from "@/lib/reminder-scheduler";
+import { supabaseAdmin } from "@/lib/supabase";
+import { safeEqual } from "@/lib/security";
 
-// This endpoint is called by cron-job.org:
-// - mode=monthly  → 1st of each month at 08:00 (full month overview)
-// - mode=check    → daily at 08:00 (7-day and 1-day advance notices only)
+export const dynamic = "force-dynamic";
+
+// Called by Vercel Cron (see vercel.json), which sends
+// "Authorization: Bearer <CRON_SECRET>" automatically.
+//   mode=check   → daily 08:00 Bangkok: advance notices and due/overdue alerts
+//   mode=monthly → 1st of the month: full month overview
+// The secret is accepted only in the header, never in the URL, so it can't
+// end up in access logs or browser history.
+
+function authorized(req: NextRequest): boolean {
+  const expected = process.env.CRON_SECRET;
+  if (!expected) return false;
+  const header = req.headers.get("authorization") ?? "";
+  if (!header.startsWith("Bearer ")) return false;
+  return safeEqual(header.slice(7), expected);
+}
 
 export async function GET(req: NextRequest) {
-  const querySecret = req.nextUrl.searchParams.get("secret");
-  const authHeader = req.headers.get("authorization");
-  const bearerSecret = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null;
-  const secret = querySecret ?? bearerSecret;
-  if (secret !== process.env.CRON_SECRET) {
+  if (!authorized(req)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -20,12 +31,18 @@ export async function GET(req: NextRequest) {
     if (mode === "monthly") {
       await runMonthlySummary();
       return NextResponse.json({ ok: true, mode: "monthly" });
-    } else {
-      const result = await runReminderCheck();
-      return NextResponse.json({ ok: true, mode: "check", ...result });
     }
+
+    const result = await runReminderCheck();
+
+    // Housekeeping: drop sign-in links that expired more than a day ago.
+    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const { error: cleanupError } = await supabaseAdmin.from("login_tokens").delete().lt("expires_at", cutoff);
+    if (cleanupError) console.error("Sign-in link cleanup failed:", cleanupError);
+
+    return NextResponse.json({ ok: true, mode: "check", ...result });
   } catch (err) {
-    console.error("Reminder check error:", err);
-    return NextResponse.json({ error: String(err) }, { status: 500 });
+    console.error("Reminder run failed:", err);
+    return NextResponse.json({ error: "Reminder run failed" }, { status: 500 });
   }
 }

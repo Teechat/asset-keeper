@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { messagingApi } from "@line/bot-sdk";
-import { verifySignature } from "@/lib/line";
+import { verifySignature, lineClient } from "@/lib/line";
 import {
   handleFollow,
   handleMessage,
@@ -31,6 +31,23 @@ export async function POST(req: NextRequest) {
         }
       } catch (err) {
         console.error(`Error handling event type=${event.type}:`, err);
+        // Tell the person something went wrong instead of staying silent.
+        const replyToken = (event as { replyToken?: string }).replyToken;
+        if (replyToken) {
+          await lineClient
+            .replyMessage({
+              replyToken,
+              messages: [
+                {
+                  type: "text",
+                  text:
+                    "⚠️ Sorry, something went wrong. Please try again in a minute.\n" +
+                    "ขออภัย เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้งในอีกสักครู่",
+                },
+              ],
+            })
+            .catch(() => {});
+        }
       }
     })
   );
